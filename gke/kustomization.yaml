@@ -1,0 +1,49 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: xfriends
+
+resources:
+  - ../base/namespace.yaml
+  - ../base/configmap.yaml
+  - ../base/service-account.yaml
+  - ../base/redis.yaml
+  - ../base/backend-deployment.yaml
+  - ../base/websocket-deployment.yaml
+  - ingress.yaml
+  - workload-identity.yaml
+
+# Patches for GKE-specific configurations
+patches:
+  # Update backend service for GKE
+  - patch: |-
+      - op: add
+        path: /metadata/annotations
+        value:
+          cloud.google.com/backend-config: '{"default": "backend-config"}'
+          cloud.google.com/neg: '{"ingress": true}'
+    target:
+      kind: Service
+      name: backend-service
+
+  # Update websocket service for GKE
+  - patch: |-
+      - op: add
+        path: /metadata/annotations
+        value:
+          cloud.google.com/backend-config: '{"default": "websocket-config"}'
+          cloud.google.com/neg: '{"ingress": true}'
+    target:
+      kind: Service
+      name: websocket-service
+
+commonLabels:
+  app.kubernetes.io/name: xfriends
+  app.kubernetes.io/managed-by: kustomize
+  cloud: gcp
+
+images:
+  - name: ghcr.io/xfriends/backend
+    newTag: latest
+  - name: ghcr.io/xfriends/websocket
+    newTag: latest

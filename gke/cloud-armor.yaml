@@ -1,0 +1,104 @@
+---
+# Google Cloud Armor Security Policy
+# Apply via: gcloud compute security-policies create xfriends-security-policy --file-name=cloud-armor-policy.yaml
+#
+# This file is a reference for creating the policy via gcloud CLI
+# Save as cloud-armor-policy.yaml and run:
+# gcloud compute security-policies import xfriends-security-policy --file-name=cloud-armor-policy.yaml
+
+# Cloud Armor Policy Configuration (for gcloud CLI)
+# ---
+# name: xfriends-security-policy
+# description: Security policy for xfriends application
+# rules:
+# - action: allow
+#   priority: 1000
+#   match:
+#     versionedExpr: SRC_IPS_V1
+#     config:
+#       srcIpRanges:
+#         - '*'
+#   description: Allow all traffic (customize as needed)
+#
+# - action: deny(403)
+#   priority: 2000
+#   match:
+#     expr:
+#       expression: "evaluatePreconfiguredExpr('xss-stable')"
+#   description: Block XSS attacks
+#
+# - action: deny(403)
+#   priority: 2001
+#   match:
+#     expr:
+#       expression: "evaluatePreconfiguredExpr('sqli-stable')"
+#   description: Block SQL injection attacks
+#
+# - action: throttle
+#   priority: 3000
+#   match:
+#     versionedExpr: SRC_IPS_V1
+#     config:
+#       srcIpRanges:
+#         - '*'
+#   rateLimitOptions:
+#     rateLimitThreshold:
+#       count: 100
+#       intervalSec: 60
+#     conformAction: allow
+#     exceedAction: deny(429)
+#     enforceOnKey: IP
+#   description: Rate limit to 100 requests per minute per IP
+
+---
+# ConfigMap for Cloud Armor setup script
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cloud-armor-setup
+  namespace: xfriends
+data:
+  setup.sh: |
+    #!/bin/bash
+    set -e
+
+    PROJECT_ID=${PROJECT_ID:-$(gcloud config get-value project)}
+    POLICY_NAME="xfriends-security-policy"
+
+    echo "Creating Cloud Armor security policy: $POLICY_NAME"
+
+    # Create the security policy
+    gcloud compute security-policies create $POLICY_NAME \
+      --description="Security policy for xfriends application" \
+      --project=$PROJECT_ID || echo "Policy already exists"
+
+    # Add XSS protection rule
+    gcloud compute security-policies rules create 2000 \
+      --security-policy=$POLICY_NAME \
+      --expression="evaluatePreconfiguredExpr('xss-v33-stable')" \
+      --action=deny-403 \
+      --description="Block XSS attacks" \
+      --project=$PROJECT_ID || echo "XSS rule already exists"
+
+    # Add SQL injection protection rule
+    gcloud compute security-policies rules create 2001 \
+      --security-policy=$POLICY_NAME \
+      --expression="evaluatePreconfiguredExpr('sqli-v33-stable')" \
+      --action=deny-403 \
+      --description="Block SQL injection attacks" \
+      --project=$PROJECT_ID || echo "SQLi rule already exists"
+
+    # Add rate limiting rule
+    gcloud compute security-policies rules create 3000 \
+      --security-policy=$POLICY_NAME \
+      --src-ip-ranges="*" \
+      --action=throttle \
+      --rate-limit-threshold-count=100 \
+      --rate-limit-threshold-interval-sec=60 \
+      --conform-action=allow \
+      --exceed-action=deny-429 \
+      --enforce-on-key=IP \
+      --description="Rate limit 100 req/min per IP" \
+      --project=$PROJECT_ID || echo "Rate limit rule already exists"
+
+    echo "Cloud Armor security policy configured successfully!"

@@ -1,0 +1,60 @@
+---
+# GKE Workload Identity - Secure way to access GCP services
+# This allows pods to use GCP IAM without storing service account keys
+
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: xfriends-sa
+  namespace: xfriends
+  annotations:
+    # Link to GCP service account
+    iam.gke.io/gcp-service-account: xfriends-app@PROJECT_ID.iam.gserviceaccount.com
+---
+# ConfigMap with setup instructions
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: workload-identity-setup
+  namespace: xfriends
+data:
+  setup.sh: |
+    #!/bin/bash
+    set -e
+
+    PROJECT_ID=${PROJECT_ID:-$(gcloud config get-value project)}
+    K8S_NAMESPACE="xfriends"
+    KSA_NAME="xfriends-sa"
+    GSA_NAME="xfriends-app"
+
+    echo "Setting up Workload Identity for project: $PROJECT_ID"
+
+    # Create GCP service account
+    gcloud iam service-accounts create $GSA_NAME \
+      --display-name="xfriends Application Service Account" \
+      --project=$PROJECT_ID || echo "GSA already exists"
+
+    # Grant necessary roles to the GCP service account
+    # Cloud SQL (if using Cloud SQL)
+    gcloud projects add-iam-policy-binding $PROJECT_ID \
+      --member="serviceAccount:$GSA_NAME@$PROJECT_ID.iam.gserviceaccount.com" \
+      --role="roles/cloudsql.client"
+
+    # Secret Manager (for secrets)
+    gcloud projects add-iam-policy-binding $PROJECT_ID \
+      --member="serviceAccount:$GSA_NAME@$PROJECT_ID.iam.gserviceaccount.com" \
+      --role="roles/secretmanager.secretAccessor"
+
+    # Cloud Storage (if needed)
+    gcloud projects add-iam-policy-binding $PROJECT_ID \
+      --member="serviceAccount:$GSA_NAME@$PROJECT_ID.iam.gserviceaccount.com" \
+      --role="roles/storage.objectViewer"
+
+    # Allow Kubernetes SA to impersonate GCP SA
+    gcloud iam service-accounts add-iam-policy-binding \
+      $GSA_NAME@$PROJECT_ID.iam.gserviceaccount.com \
+      --role="roles/iam.workloadIdentityUser" \
+      --member="serviceAccount:$PROJECT_ID.svc.id.goog[$K8S_NAMESPACE/$KSA_NAME]"
+
+    echo "Workload Identity configured successfully!"
+    echo "Update the ServiceAccount annotation with your project ID"

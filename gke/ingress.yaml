@@ -1,0 +1,164 @@
+---
+# GKE Managed Certificate for automatic SSL
+apiVersion: networking.gke.io/v1
+kind: ManagedCertificate
+metadata:
+  name: xfriends-certificate
+  namespace: xfriends
+spec:
+  domains:
+    - api.yourdomain.com
+    - ws.yourdomain.com
+    - grafana.yourdomain.com
+---
+# Frontend Config for HTTPS redirect and security
+apiVersion: networking.gke.io/v1beta1
+kind: FrontendConfig
+metadata:
+  name: xfriends-frontend-config
+  namespace: xfriends
+spec:
+  sslPolicy: gke-ssl-policy
+  redirectToHttps:
+    enabled: true
+    responseCodeName: MOVED_PERMANENTLY_DEFAULT
+---
+# Backend Config for health checks and connection draining
+apiVersion: cloud.google.com/v1
+kind: BackendConfig
+metadata:
+  name: backend-config
+  namespace: xfriends
+spec:
+  healthCheck:
+    checkIntervalSec: 15
+    timeoutSec: 5
+    healthyThreshold: 2
+    unhealthyThreshold: 3
+    type: HTTP
+    requestPath: /health
+    port: 8080
+  connectionDraining:
+    drainingTimeoutSec: 60
+  cdn:
+    enabled: false
+  securityPolicy:
+    name: xfriends-security-policy
+  logging:
+    enable: true
+    sampleRate: 0.5
+---
+# Backend Config for WebSocket
+apiVersion: cloud.google.com/v1
+kind: BackendConfig
+metadata:
+  name: websocket-config
+  namespace: xfriends
+spec:
+  healthCheck:
+    checkIntervalSec: 15
+    timeoutSec: 5
+    healthyThreshold: 2
+    unhealthyThreshold: 3
+    type: HTTP
+    requestPath: /health
+    port: 8081
+  connectionDraining:
+    drainingTimeoutSec: 300  # Longer for WebSocket
+  timeoutSec: 86400  # 24 hours for WebSocket connections
+  sessionAffinity:
+    affinityType: "CLIENT_IP"
+    affinityCookieTtlSec: 3600
+---
+# GKE Ingress (using Google Cloud Load Balancer)
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: xfriends-ingress
+  namespace: xfriends
+  annotations:
+    kubernetes.io/ingress.class: "gce"
+    kubernetes.io/ingress.global-static-ip-name: "xfriends-ip"
+    networking.gke.io/managed-certificates: "xfriends-certificate"
+    networking.gke.io/v1beta1.FrontendConfig: "xfriends-frontend-config"
+spec:
+  rules:
+  # API Backend
+  - host: api.yourdomain.com
+    http:
+      paths:
+      - path: /*
+        pathType: ImplementationSpecific
+        backend:
+          service:
+            name: backend-service
+            port:
+              number: 8080
+  # WebSocket
+  - host: ws.yourdomain.com
+    http:
+      paths:
+      - path: /*
+        pathType: ImplementationSpecific
+        backend:
+          service:
+            name: websocket-service
+            port:
+              number: 8081
+  # Grafana
+  - host: grafana.yourdomain.com
+    http:
+      paths:
+      - path: /*
+        pathType: ImplementationSpecific
+        backend:
+          service:
+            name: grafana
+            port:
+              number: 3000
+---
+# Update Backend Service with BackendConfig annotation
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-service
+  namespace: xfriends
+  labels:
+    app: backend
+  annotations:
+    cloud.google.com/backend-config: '{"default": "backend-config"}'
+    cloud.google.com/neg: '{"ingress": true}'
+spec:
+  type: ClusterIP
+  selector:
+    app: backend
+  ports:
+  - name: http
+    port: 8080
+    targetPort: 8080
+    protocol: TCP
+---
+# Update WebSocket Service with BackendConfig annotation
+apiVersion: v1
+kind: Service
+metadata:
+  name: websocket-service
+  namespace: xfriends
+  labels:
+    app: websocket
+  annotations:
+    cloud.google.com/backend-config: '{"default": "websocket-config"}'
+    cloud.google.com/neg: '{"ingress": true}'
+spec:
+  type: ClusterIP
+  sessionAffinity: ClientIP
+  sessionAffinityConfig:
+    clientIP:
+      timeoutSeconds: 3600
+  selector:
+    app: websocket
+  ports:
+  - name: ws
+    port: 8081
+    targetPort: 8081
+    protocol: TCP

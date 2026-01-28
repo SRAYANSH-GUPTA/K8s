@@ -1,0 +1,24 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: xfriends
+
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - secrets.yaml
+  - service-account.yaml
+  - redis.yaml
+  - backend-deployment.yaml
+  - websocket-deployment.yaml
+  - ingress.yaml
+
+commonLabels:
+  app.kubernetes.io/name: xfriends
+  app.kubernetes.io/managed-by: kustomize
+
+images:
+  - name: ghcr.io/xfriends/backend
+    newTag: latest
+  - name: ghcr.io/xfriends/websocket
+    newTag: latest
